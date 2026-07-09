@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fransızca Konuşma Pratiği v1</title>
+<style>
+  :root {
+    --bg: #F8F9FC;
+    --accent: #4F46E5;
+    --positive: #16A34A;
+    --warning: #D97706;
+    --negative: #DC2626;
+    --text: #1F2333;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, 'Inter', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px;
+  }
+  h1 { font-size: 20px; margin-bottom: 4px; }
+  .subtitle { color: #6B7280; font-size: 14px; margin-bottom: 24px; text-align: center; }
+  .card {
+    background: white;
+    border-radius: 16px;
+    padding: 24px;
+    width: 100%;
+    max-width: 480px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    margin-bottom: 16px;
+  }
+  .target-label { font-size: 13px; color: #6B7280; margin-bottom: 6px; }
+  .target-sentence {
+    font-size: 22px;
+    font-weight: 600;
+    margin-bottom: 20px;
+    line-height: 1.4;
+  }
+  .btn-row { display: flex; gap: 12px; margin-bottom: 16px; }
+  button {
+    border: none;
+    border-radius: 12px;
+    padding: 14px 20px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    flex: 1;
+    min-height: 48px;
+  }
+  .btn-record {
+    background: var(--accent);
+    color: white;
+  }
+  .btn-record.recording {
+    background: var(--negative);
+  }
+  .btn-next {
+    background: #E5E7EB;
+    color: var(--text);
+  }
+  .result-box {
+    margin-top: 16px;
+    padding: 16px;
+    border-radius: 12px;
+    display: none;
+  }
+  .result-box.show { display: block; }
+  .result-box.good { background: #DCFCE7; }
+  .result-box.bad { background: #FEE2E2; }
+  .result-verdict {
+    font-size: 17px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .result-verdict.good { color: var(--positive); }
+  .result-verdict.bad { color: var(--negative); }
+  .heard-label { font-size: 13px; color: #6B7280; margin-bottom: 4px; }
+  .heard-text { font-size: 16px; margin-bottom: 8px; }
+  .word-diff { font-size: 15px; line-height: 1.6; }
+  .word-ok { color: var(--positive); }
+  .word-miss { color: var(--negative); text-decoration: underline wavy; }
+  .status-line {
+    font-size: 13px;
+    color: #6B7280;
+    text-align: center;
+    min-height: 18px;
+    margin-bottom: 8px;
+  }
+  .progress { font-size: 13px; color: #6B7280; margin-bottom: 8px; }
+  .error-box {
+    background: #FEF3C7;
+    border-radius: 12px;
+    padding: 16px;
+    font-size: 14px;
+    max-width: 480px;
+    display: none;
+  }
+  .error-box.show { display: block; }
+</style>
+</head>
+<body>
+
+<h1>🇫🇷 Konuşma Pratiği</h1>
+<div class="subtitle">Cümleyi oku, mikrofona konuş, telaffuzunu test et</div>
+
+<div class="error-box" id="errorBox"></div>
+
+<div class="card">
+  <div class="progress" id="progress">1 / 8</div>
+  <div class="target-label">Bu cümleyi söyle:</div>
+  <div class="target-sentence" id="targetSentence"></div>
+
+  <div class="btn-row">
+    <button class="btn-record" id="recordBtn">🎤 Kaydet</button>
+  </div>
+  <div class="status-line" id="statusLine"></div>
+
+  <div class="result-box" id="resultBox">
+    <div class="result-verdict" id="resultVerdict"></div>
+    <div class="heard-label">Algılanan:</div>
+    <div class="heard-text" id="heardText"></div>
+    <div class="word-diff" id="wordDiff"></div>
+  </div>
+
+  <div class="btn-row" style="margin-top:16px;">
+    <button class="btn-next" id="nextBtn">Sonraki Cümle →</button>
+  </div>
+</div>
+
+<script>
+const sentences = [
+  "bonjour",
+  "merci",
+  "malheureusement",
+  "rendez-vous",
+  "facture",
+  "livraison",
+  "quantité",
+  "confirmé"
+];
+
+let currentIndex = 0;
+let recognition = null;
+let isRecording = false;
+
+const targetSentenceEl = document.getElementById('targetSentence');
+const progressEl = document.getElementById('progress');
+const recordBtn = document.getElementById('recordBtn');
+const nextBtn = document.getElementById('nextBtn');
+const statusLine = document.getElementById('statusLine');
+const resultBox = document.getElementById('resultBox');
+const resultVerdict = document.getElementById('resultVerdict');
+const heardText = document.getElementById('heardText');
+const wordDiff = document.getElementById('wordDiff');
+const errorBox = document.getElementById('errorBox');
+
+function normalize(str) {
+  return str
+    .toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "") // strip accents for comparison tolerance
+    .replace(/[.,!?;:'"’]/g, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  const dp = Array.from({length: m+1}, () => new Array(n+1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      if (a[i-1] === b[j-1]) dp[i][j] = dp[i-1][j-1];
+      else dp[i][j] = 1 + Math.min(dp[i-1][j-1], dp[i-1][j], dp[i][j-1]);
+    }
+  }
+  return dp[m][n];
+}
+
+function compareWords(targetWords, heardWords) {
+  // word-level alignment: mark target words as ok/miss based on presence in heard (with small edit-distance tolerance)
+  return targetWords.map(tw => {
+    const found = heardWords.some(hw => {
+      if (hw === tw) return true;
+      const dist = levenshtein(tw, hw);
+      return dist <= Math.max(1, Math.floor(tw.length * 0.25));
+    });
+    return { word: tw, ok: found };
+  });
+}
+
+function loadSentence() {
+  targetSentenceEl.textContent = sentences[currentIndex];
+  progressEl.textContent = `${currentIndex + 1} / ${sentences.length}`;
+  resultBox.classList.remove('show', 'good', 'bad');
+  statusLine.textContent = '';
+}
+
+function setupRecognition() {
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SpeechRecognition) {
+    errorBox.classList.add('show');
+    errorBox.textContent = 'Bu tarayıcı konuşma tanımayı desteklemiyor. Lütfen Chrome kullanın (masaüstü veya Android).';
+    recordBtn.disabled = true;
+    return;
+  }
+  recognition = new SpeechRecognition();
+  recognition.lang = 'fr-FR';
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+
+  recognition.onstart = () => {
+    isRecording = true;
+    recordBtn.textContent = '⏺ Dinleniyor...';
+    recordBtn.classList.add('recording');
+    statusLine.textContent = 'Konuşun...';
+  };
+
+  recognition.onresult = (event) => {
+    const transcript = event.results[0][0].transcript;
+    evaluateResult(transcript);
+  };
+
+  recognition.onerror = (event) => {
+    statusLine.textContent = 'Hata: ' + event.error + '. Tekrar deneyin.';
+    resetRecordButton();
+  };
+
+  recognition.onend = () => {
+    resetRecordButton();
+  };
+}
+
+function resetRecordButton() {
+  isRecording = false;
+  recordBtn.textContent = '🎤 Kaydet';
+  recordBtn.classList.remove('recording');
+}
+
+function evaluateResult(transcript) {
+  const target = sentences[currentIndex];
+  const targetWords = normalize(target);
+  const heardWords = normalize(transcript);
+
+  const diff = compareWords(targetWords, heardWords);
+  const okCount = diff.filter(d => d.ok).length;
+  const ratio = okCount / targetWords.length;
+
+  heardText.textContent = transcript;
+  wordDiff.innerHTML = diff.map(d =>
+    `<span class="${d.ok ? 'word-ok' : 'word-miss'}">${d.word}</span>`
+  ).join(' ');
+
+  resultBox.classList.add('show');
+
+  if (ratio >= 0.85) {
+    resultBox.classList.add('good');
+    resultBox.classList.remove('bad');
+    resultVerdict.className = 'result-verdict good';
+    resultVerdict.textContent = '✅ İyi söyledin!';
+  } else {
+    resultBox.classList.add('bad');
+    resultBox.classList.remove('good');
+    resultVerdict.className = 'result-verdict bad';
+    resultVerdict.textContent = '🔁 Tekrar dene';
+  }
+
+  statusLine.textContent = '';
+}
+
+recordBtn.addEventListener('click', () => {
+  if (!recognition) return;
+  if (isRecording) {
+    recognition.stop();
+    return;
+  }
+  resultBox.classList.remove('show', 'good', 'bad');
+  try {
+    recognition.start();
+  } catch (e) {
+    statusLine.textContent = 'Başlatılamadı, tekrar deneyin.';
+  }
+});
+
+nextBtn.addEventListener('click', () => {
+  currentIndex = (currentIndex + 1) % sentences.length;
+  loadSentence();
+});
+
+setupRecognition();
+loadSentence();
+</script>
+
+</body>
+</html>
